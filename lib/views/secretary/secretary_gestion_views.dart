@@ -9,6 +9,7 @@ import '../../viewmodels/secretaria_gestion_viewmodel.dart';
 import '../../viewmodels/secretaria_hoy_viewmodel.dart';
 import '../../widgets/common_widgets.dart';
 import '../../widgets/press_scale.dart';
+import 'secretary_home_view.dart' show SecretaryNav;
 
 class SecretaryNuevaCitaView extends StatefulWidget {
   const SecretaryNuevaCitaView({super.key});
@@ -116,7 +117,14 @@ class _SecretaryNuevaCitaViewState extends State<SecretaryNuevaCitaView> {
     if (id == null) return;
     await context.read<SecretariaHoyViewModel>().load(fecha: vm.fecha);
     if (!mounted) return;
-    Navigator.pop(context);
+    // Dentro del panel, "Nueva cita" es una pestaña y no una ruta: hacer pop
+    // sacaría el panel completo y dejaría la pantalla en negro (BUG-02).
+    final nav = SecretaryNav.maybeOf(context);
+    if (nav != null) {
+      nav.go(0);
+    } else {
+      Navigator.maybePop(context);
+    }
   }
 
   Future<bool> _confirmar(String title, String message) async {
@@ -567,6 +575,11 @@ class _SecretaryReprogramarViewState extends State<SecretaryReprogramarView> {
   final _notas = TextEditingController();
   SecretariaGestionViewModel? _gestion;
 
+  /// La cita se pide después del primer cuadro: pedirla aquí avisaba a los
+  /// oyentes en plena construcción ("markNeedsBuild() called during build").
+  /// Hasta entonces se muestra la carga, no lo que quedó de otra cita.
+  bool _pedida = false;
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -575,7 +588,12 @@ class _SecretaryReprogramarViewState extends State<SecretaryReprogramarView> {
       _gestion?.removeListener(_copiarNotas);
       _gestion = vm;
       vm.addListener(_copiarNotas);
-      vm.cargarEditable(widget.citaId);
+      _pedida = false;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !identical(_gestion, vm)) return;
+        _pedida = true;
+        vm.cargarEditable(widget.citaId);
+      });
     }
   }
 
@@ -696,7 +714,8 @@ class _SecretaryReprogramarViewState extends State<SecretaryReprogramarView> {
         body: SafeArea(
           child: Consumer<SecretariaGestionViewModel>(
             builder: (context, vm, _) {
-              if (vm.editableState == LoadState.loading ||
+              if (!_pedida ||
+                  vm.editableState == LoadState.loading ||
                   vm.editableState == LoadState.idle) {
                 return const LoadingView(label: 'Cargando cita…');
               }

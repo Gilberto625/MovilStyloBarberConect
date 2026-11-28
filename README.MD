@@ -2,7 +2,7 @@
 
 Aplicación Android Flutter/Dart para Tony Stylo Barbería.
 
-**Versión:** `0.1.0+1`  
+**Versión:** `0.8.1+5`  
 **Arquitectura:** Cliente-servidor · MVVM + Repository  
 **API:** Django REST existente bajo `/api/` (no `/api/v1/`)
 
@@ -31,20 +31,27 @@ lib/
 
 Flujo: **View → ViewModel → Repository → API Service → Django REST**
 
-## Configuración de API (`--dart-define`)
+## Ambientes y configuración de API (`--dart-define`)
+
+La app distingue tres ambientes con `APP_ENV` (`dev` por defecto, `staging`, `prod`). La tabla completa, las reglas y los comandos están en **[docs/AMBIENTES.md](docs/AMBIENTES.md)** (GH#68, CORE-001).
 
 ```bash
-# Emulador Android → Django local
-flutter run --dart-define=API_BASE_URL=http://10.0.2.2:8000/api
+# dev (por defecto): emulador Android → Django local
+flutter run
 
-# Dispositivo físico en LAN (HTTP solo en debug; ver network_security_config)
+# dev en dispositivo físico en LAN (HTTP solo en debug; ver network_security_config)
 flutter run --dart-define=API_BASE_URL=http://192.168.x.x:8000/api
 
-# Producción (default embebido, HTTPS)
-flutter run --dart-define=API_BASE_URL=https://backendstylobarberconect-lo71.onrender.com/api
+# staging: no hay servidor propio, la URL es obligatoria
+flutter run --dart-define=APP_ENV=staging --dart-define=API_BASE_URL=http://10.0.2.2:8000/api
+
+# prod: Render por HTTPS (lo que compila release.yml)
+flutter build appbundle --release --obfuscate --split-debug-info=build/symbols/<versión> --dart-define=APP_ENV=prod
 ```
 
-Cleartext HTTP está permitido **solo en el manifest debug** hacia `10.0.2.2`, `localhost` y `127.0.0.1`. Release no hereda esa configuración.
+- Fuera de `prod` la app muestra una etiqueta discreta (`DEV · host` o `STAGING · host`) al pie del inicio de sesión y en Perfil. En `prod` no se muestra nada.
+- `prod` exige HTTPS. Un `APP_ENV` desconocido o una URL inválida no arranca contra ningún backend: muestra "Configuración de ambiente no válida" con el motivo.
+- Cleartext HTTP está permitido **solo en el manifest debug** hacia `10.0.2.2`, `localhost` y `127.0.0.1`. Release no hereda esa configuración.
 
 ## Instalación y ejecución
 
@@ -133,6 +140,22 @@ flutter symbolize -i stacktrace.txt -d build/symbols/0.1.0+1/app.android-arm64.s
 - Guarda central de rutas (GH#70, `lib/routes/route_guard.dart`): cada panel revisa sesión y rol antes de dibujarse y, si no le toca, manda al acceso o al inicio de su rol.
 - El ocultar botones en UI no sustituye permisos del servidor.
 
+## Errores de red y del servidor
+
+Todo pasa por `lib/core/network/api_client.dart`. Las pantallas muestran el texto de la excepción en su estado de error, con "Reintentar" donde aplica. La matriz completa, con la prueba de cada caso, está en `docs/evaluacion/CONTRATO_ERRORES_HTTP.md`.
+
+| Situación | Qué hace la app |
+|---|---|
+| **Sin red** (sin internet, DNS, socket, TLS o pinning rechazado) | Lanza `NetworkException` con "No hay conexión con el servidor. Revisa tu internet e intenta de nuevo." Nunca muestra la IP, el puerto ni la URL. No cierra la sesión |
+| **Tiempo agotado** | Si el cliente HTTP lanza `TimeoutException`, llega como `NetworkException` con el mismo mensaje. La app **no fija un tiempo límite propio**: una petición que el servidor acepta y no contesta espera hasta que el sistema corte la conexión |
+| **401 con sesión** | Una sola vez: `POST /auth/token/refresh/` y reintento de la petición con el token nuevo. Si el refresh se rechaza, no hay refresh guardado o la respuesta no trae `access`, borra los tokens, cierra la sesión (`onSessionExpired`) y lanza `ApiException` 401. Si la red falla durante el refresh, lanza `NetworkException` y **conserva la sesión** |
+| **401 sin sesión** (login) | No intenta refresh. Muestra el mensaje del servidor, por ejemplo "Credenciales incorrectas." |
+| **4xx** (400, 403, 404, 409, 429…) | `ApiException` con el código. El mensaje sale de `error`, `detail`, `mensaje` o `message` del JSON de Django; si el cuerpo es un texto plano corto (≤ 200 caracteres, sin HTML), se muestra tal cual; si no, "Error del servidor (NNN)." Un 403 no cierra la sesión |
+| **5xx** | `ApiException` con el código. Si Django manda un mensaje en el JSON, se muestra; si responde HTML o texto, se muestra "El servidor no está disponible en este momento (NNN). Intenta de nuevo en unos minutos." |
+| **200 con `ok: false`** | El service lo convierte en `ApiException` con el `error` del servidor: no se toma como éxito |
+
+Pruebas: `test/integration/api_client_errores_red_test.dart` (sin red, socket, TLS, tiempo agotado, HTML de error, texto corto, corte al renovar) y `test/integration/api_client_refresh_test.dart` (refresh, sesión vencida, 401 en login, 400/403/500/502).
+
 ## Pruebas
 
 ```bash
@@ -149,6 +172,10 @@ Pruebas unitarias (Actividad 3):
 | `test/unit/` | `PM-U01` (validador de correo), `fromJson` con fixtures y ViewModels con Mockito (`verify`, errores HTTP, timeout, doble toque) |
 | `test/fixtures/` | JSON con la forma real de las respuestas de Django, con datos ficticios |
 | `test/mocks/` | `mocks.dart` declara los mocks; `mocks.mocks.dart` es generado y se versiona para que CI no necesite `build_runner` |
+
+Accesibilidad (GH#19 QA-006, PM10, S8-03) en `test/accesibilidad/`: guías de Android (etiquetas para TalkBack, objetivos de 48×48 dp, contraste), texto ×1.3 y ×2.0 y pantalla de 360×640 en las pantallas críticas. Evidencia y checklist en `docs/evidencias/accesibilidad-2026-11-11/`.
+
+Ambientes (GH#68) en `test/ambientes/`: resolución de `APP_ENV`/`API_BASE_URL` y etiqueta por ambiente.
 
 Si cambia la firma de un repository, regenera los mocks y súbelos en el mismo PR:
 
