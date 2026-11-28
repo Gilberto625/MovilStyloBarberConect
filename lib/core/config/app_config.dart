@@ -36,7 +36,7 @@ class AppConfig {
   static String get apiBaseUrl => ambiente.apiBaseUrl;
 
   static const String appName = 'Stylo Barber Connect';
-  static const String versionLabel = '0.8.1+5';
+  static const String versionLabel = '1.0.0+6';
 
   static String normalizeBase(String raw) {
     var u = raw.trim();
